@@ -15,8 +15,8 @@ Singleton {
         excludeScreens: [],
         side: "left",            // "left" or "right"
         width: 170,
-        interval: 1000,          // ms between CPU/GPU/RAM/net samples
-        diskInterval: 10000,     // ms between filesystem samples
+        interval: 1000,          // ms between live samples (CPU, GPU, RAM, net, disk IO)
+        diskInterval: 10000,     // ms between filesystem usage samples (df)
         history: 60,             // samples kept per graph
         graphHeight: 26,
         fontFamily: "monospace",

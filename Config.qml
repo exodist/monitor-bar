@@ -22,7 +22,8 @@ Singleton {
         fontFamily: "monospace",
         fontSize: 11,
         radius: 12,              // corner radius on the edge facing away from the screen edge
-        gpu: "auto",             // "auto", "none", or path to a gpu_busy_percent file
+        gpu: "auto",             // "auto", "none", or a DRM device dir, e.g. "/sys/class/drm/card1/device"
+        cpuTemp: "auto",         // "auto", "none", or a hwmon temp*_input path
         filesystems: {
             include: [],         // mountpoints; non-empty = show only these, in this order
             exclude: [],         // mountpoint globs, e.g. "/var/*"

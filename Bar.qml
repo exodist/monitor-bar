@@ -49,6 +49,14 @@ PanelWindow {
         return Qt.color(v <= 25 ? c.green : v <= 50 ? c.blue : v <= 75 ? c.yellow : c.red);
     }
 
+    function fmtTemp(t) {
+        return t >= 0 ? " " + Math.round(t) + "°" : "";
+    }
+
+    function fmtLoad(v) {
+        return v.toFixed(v < 10 ? 2 : v < 100 ? 1 : 0);
+    }
+
     function fmtPct(v) {
         return v.toFixed(0) + "%";
     }
@@ -77,16 +85,7 @@ PanelWindow {
             Section { title: "CPU / GPU" }
 
             Metric {
-                label: "GPU"
-                visible: Stats.gpu >= 0
-                value: root.fmtPct(Stats.gpu)
-                color: root.loadColor(Stats.gpu)
-                colorFor: root.loadColor
-                values: Stats.gpuHist
-            }
-
-            Metric {
-                label: "CPU"
+                label: "CPU" + root.fmtTemp(Stats.cpuTemp)
                 value: root.fmtPct(Stats.cpu)
                 color: root.loadColor(Stats.cpu)
                 colorFor: root.loadColor
@@ -123,6 +122,37 @@ PanelWindow {
                         color: modelData
                     }
                 }
+            }
+
+            Metric {
+                Layout.topMargin: 2
+                label: "Load"
+                value: Stats.loadAvg.map(root.fmtLoad).join(" ")
+            }
+
+            Metric {
+                Layout.topMargin: 6
+                label: "GPU" + root.fmtTemp(Stats.gpuTemp) + (Stats.gpuPower >= 0 ? " " + Stats.gpuPower.toFixed(1) + "W" : "")
+                visible: Stats.gpu >= 0
+                value: root.fmtPct(Stats.gpu)
+                color: root.loadColor(Stats.gpu)
+                colorFor: root.loadColor
+                values: Stats.gpuHist
+            }
+
+            Metric {
+                label: "VRAM " + root.fmtSize(Stats.vramUsed) + "/" + root.fmtSize(Stats.vramTotal)
+                visible: Stats.vramTotal > 0
+                value: root.fmtPct(Stats.pct(Stats.vramUsed, Stats.vramTotal))
+                color: root.c.gpu
+                values: Stats.vramHist
+            }
+
+            Metric {
+                label: "GTT " + root.fmtSize(Stats.gttUsed) + "/" + root.fmtSize(Stats.gttTotal)
+                visible: Stats.gttTotal > 0
+                value: root.fmtPct(Stats.pct(Stats.gttUsed, Stats.gttTotal))
+                color: root.c.gpu
             }
 
             Section { title: "Memory" }
@@ -173,6 +203,25 @@ PanelWindow {
                 values: Stats.netUpHist
                 max: 0
                 minScale: 10240
+            }
+
+            Section { title: "Disk IO" }
+
+            Metric {
+                label: "Read"
+                value: root.fmtRate(Stats.diskRead)
+                color: root.c.disk
+                values: Stats.diskReadHist
+                max: 0
+                minScale: 102400
+            }
+            Metric {
+                label: "Write"
+                value: root.fmtRate(Stats.diskWrite)
+                color: root.c.disk
+                values: Stats.diskWriteHist
+                max: 0
+                minScale: 102400
             }
 
             Section { title: "Filesystems" }

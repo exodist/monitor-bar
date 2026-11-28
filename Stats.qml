@@ -15,11 +15,22 @@ Singleton {
     property var cpuHist: []
     property var coreBuckets: [0, 0, 0, 0] // <=25, <=50, <=75, >75
     property int coreCount: 0
+    property var loadAvg: [0, 0, 0]
+    property real cpuTemp: -1 // °C, -1 = unavailable
+    property string cpuTempPath: ""
 
     // GPU (-1 = unavailable)
     property real gpu: -1
     property var gpuHist: []
-    property string gpuPath: ""
+    property string gpuDev: ""   // e.g. /sys/class/drm/card1/device
+    property string gpuHwmon: "" // hwmon dir under gpuDev
+    property real gpuTemp: -1
+    property real gpuPower: -1   // watts
+    property real vramUsed: 0
+    property real vramTotal: 0
+    property var vramHist: []
+    property real gttUsed: 0
+    property real gttTotal: 0
 
     // RAM, bytes
     property real memTotal: 0
@@ -39,12 +50,21 @@ Singleton {
     property var netUpHist: []
     property var physIfaces: []
 
+    // Disk IO, bytes/sec across physical disks
+    property real diskRead: 0
+    property real diskWrite: 0
+    property var diskReadHist: []
+    property var diskWriteHist: []
+    property var physDisks: []
+
     // Filesystems: [{ source, type, mount, used, size }]
     property var filesystems: []
 
     property var _prevCpu: null
     property var _prevNet: null
     property real _prevNetTime: 0
+    property var _prevDisk: null
+    property real _prevDiskTime: 0
 
     function push(arr, v) {
         const out = arr.slice(Math.max(0, arr.length - historyLen + 1));
@@ -142,15 +162,75 @@ Singleton {
         root._prevNetTime = now;
     }
 
+    // Reads a number from a sysfs file; NaN if unreadable.
+    function readNum(fv) {
+        if (!fv.path)
+            return NaN;
+        fv.reload();
+        return parseFloat(fv.text());
+    }
+
     function sampleGpu() {
-        if (!root.gpuPath)
+        if (!root.gpuDev)
             return;
-        gpuFile.reload();
-        const v = parseInt(gpuFile.text());
-        if (isNaN(v))
-            return;
-        root.gpu = v;
-        root.gpuHist = push(root.gpuHist, v);
+        const v = readNum(gpuBusyFile);
+        if (!isNaN(v)) {
+            root.gpu = v;
+            root.gpuHist = push(root.gpuHist, v);
+        }
+
+        const vu = readNum(vramUsedFile), vt = readNum(vramTotalFile);
+        if (!isNaN(vu) && !isNaN(vt)) {
+            root.vramUsed = vu;
+            root.vramTotal = vt;
+            root.vramHist = push(root.vramHist, pct(vu, vt));
+        }
+        const gu = readNum(gttUsedFile), gt = readNum(gttTotalFile);
+        if (!isNaN(gu) && !isNaN(gt)) {
+            root.gttUsed = gu;
+            root.gttTotal = gt;
+        }
+
+        const t = readNum(gpuTempFile);
+        root.gpuTemp = isNaN(t) ? -1 : t / 1000;
+        let w = readNum(gpuPowerAvgFile);
+        if (isNaN(w))
+            w = readNum(gpuPowerInFile);
+        root.gpuPower = isNaN(w) ? -1 : w / 1e6;
+    }
+
+    function sampleMisc() {
+        loadFile.reload();
+        root.loadAvg = loadFile.text().trim().split(/\s+/).slice(0, 3).map(Number);
+        const t = readNum(cpuTempFile);
+        root.cpuTemp = isNaN(t) ? -1 : t / 1000;
+    }
+
+    function sampleDisk() {
+        diskFile.reload();
+        const now = Date.now();
+        let rd = 0, wr = 0;
+        for (const line of diskFile.text().split("\n")) {
+            const f = line.trim().split(/\s+/);
+            if (f.length < 10 || root.physDisks.indexOf(f[2]) < 0)
+                continue;
+            // sectors read / written; diskstats sectors are always 512 bytes
+            rd += Number(f[5]) * 512;
+            wr += Number(f[9]) * 512;
+        }
+
+        const key = root.physDisks.join(",");
+        if (root._prevDisk && root._prevDisk.disks === key) {
+            const dt = (now - root._prevDiskTime) / 1000;
+            if (dt > 0) {
+                root.diskRead = Math.max(0, (rd - root._prevDisk.rd) / dt);
+                root.diskWrite = Math.max(0, (wr - root._prevDisk.wr) / dt);
+                root.diskReadHist = push(root.diskReadHist, root.diskRead);
+                root.diskWriteHist = push(root.diskWriteHist, root.diskWrite);
+            }
+        }
+        root._prevDisk = { rd: rd, wr: wr, disks: key };
+        root._prevDiskTime = now;
     }
 
     function globMatch(pattern, s) {
@@ -192,7 +272,17 @@ Singleton {
     FileView { id: statFile; path: "/proc/stat"; blockLoading: true }
     FileView { id: memFile; path: "/proc/meminfo"; blockLoading: true }
     FileView { id: netFile; path: "/proc/net/dev"; blockLoading: true }
-    FileView { id: gpuFile; path: root.gpuPath; blockLoading: true; printErrors: false }
+    FileView { id: loadFile; path: "/proc/loadavg"; blockLoading: true }
+    FileView { id: diskFile; path: "/proc/diskstats"; blockLoading: true }
+    FileView { id: cpuTempFile; path: root.cpuTempPath; blockLoading: true; printErrors: false }
+    FileView { id: gpuBusyFile; path: root.gpuDev ? root.gpuDev + "/gpu_busy_percent" : ""; blockLoading: true; printErrors: false }
+    FileView { id: vramUsedFile; path: root.gpuDev ? root.gpuDev + "/mem_info_vram_used" : ""; blockLoading: true; printErrors: false }
+    FileView { id: vramTotalFile; path: root.gpuDev ? root.gpuDev + "/mem_info_vram_total" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gttUsedFile; path: root.gpuDev ? root.gpuDev + "/mem_info_gtt_used" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gttTotalFile; path: root.gpuDev ? root.gpuDev + "/mem_info_gtt_total" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuTempFile; path: root.gpuHwmon ? root.gpuHwmon + "/temp1_input" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuPowerAvgFile; path: root.gpuHwmon ? root.gpuHwmon + "/power1_average" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuPowerInFile; path: root.gpuHwmon ? root.gpuHwmon + "/power1_input" : ""; blockLoading: true; printErrors: false }
 
     // Physical NICs are the ones backed by a device (excludes lo, veth, bridges, tun, wg, ...).
     Process {
@@ -203,11 +293,34 @@ Singleton {
         }
     }
 
+    // Whole physical disks (excludes partitions, loop, zram, dm, md).
+    Process {
+        id: diskProc
+        command: ["sh", "-c", "for b in /sys/block/*; do [ -e \"$b/device\" ] && echo \"${b##*/}\"; done"]
+        stdout: StdioCollector {
+            onStreamFinished: root.physDisks = text.trim().split("\n").filter(s => s)
+        }
+    }
+
+    // Prints the GPU device dir, then its hwmon dir. Takes an optional device dir to use.
     Process {
         id: gpuProc
-        command: ["sh", "-c", "for f in /sys/class/drm/card*/device/gpu_busy_percent; do [ -r \"$f\" ] && echo \"$f\" && break; done"]
+        property string dev: ""
+        command: ["sh", "-c", "for d in ${1:-/sys/class/drm/card*/device}; do [ -r \"$d/gpu_busy_percent\" ] || continue; echo \"$d\"; for h in \"$d\"/hwmon/hwmon*; do [ -d \"$h\" ] && echo \"$h\" && break; done; break; done", "sh", dev]
         stdout: StdioCollector {
-            onStreamFinished: root.gpuPath = text.trim()
+            onStreamFinished: {
+                const lines = text.trim().split("\n");
+                root.gpuDev = lines[0] || "";
+                root.gpuHwmon = lines[1] || "";
+            }
+        }
+    }
+
+    Process {
+        id: cpuTempProc
+        command: ["sh", "-c", "for h in /sys/class/hwmon/hwmon*; do case \"$(cat \"$h/name\")\" in k10temp|coretemp|zenpower) echo \"$h/temp1_input\"; break;; esac; done"]
+        stdout: StdioCollector {
+            onStreamFinished: root.cpuTempPath = text.trim()
         }
     }
 
@@ -219,22 +332,32 @@ Singleton {
         }
     }
 
-    function setupGpu() {
+    function setupSensors() {
         const g = Config.cfg.gpu;
         if (g === "none") {
-            root.gpuPath = "";
+            root.gpuDev = "";
+            root.gpuHwmon = "";
             root.gpu = -1;
-        } else if (g === "auto") {
-            gpuProc.running = true;
         } else {
-            root.gpuPath = g;
+            gpuProc.dev = g === "auto" ? "" : g;
+            gpuProc.running = true;
+        }
+
+        const t = Config.cfg.cpuTemp;
+        if (t === "none") {
+            root.cpuTempPath = "";
+            root.cpuTemp = -1;
+        } else if (t === "auto") {
+            cpuTempProc.running = true;
+        } else {
+            root.cpuTempPath = t;
         }
     }
 
     Connections {
         target: Config
         function onCfgChanged() {
-            root.setupGpu();
+            root.setupSensors();
             dfProc.running = true;
         }
     }
@@ -249,6 +372,8 @@ Singleton {
             root.sampleMem();
             root.sampleNet();
             root.sampleGpu();
+            root.sampleDisk();
+            root.sampleMisc();
         }
     }
 
@@ -260,14 +385,17 @@ Singleton {
         onTriggered: dfProc.running = true
     }
 
-    // NICs come and go (USB adapters, hotplug); recheck occasionally.
+    // NICs and disks come and go (USB, hotplug); recheck occasionally.
     Timer {
         interval: 30000
         running: true
         repeat: true
         triggeredOnStart: true
-        onTriggered: ifaceProc.running = true
+        onTriggered: {
+            ifaceProc.running = true;
+            diskProc.running = true;
+        }
     }
 
-    Component.onCompleted: setupGpu()
+    Component.onCompleted: setupSensors()
 }

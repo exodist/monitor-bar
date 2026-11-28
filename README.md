@@ -65,7 +65,7 @@ Example:
 
 ```json
 {
-    "screens": ["DP-1"],
+    "screens": ["Dell Inc. DELL U4025QW 72RVC34"],
     "side": "left",
     "width": 170,
     "filesystems": {
@@ -76,8 +76,8 @@ Example:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `screens` | `[]` | Output names to show the bar on (`niri msg outputs`). Empty = all. |
-| `excludeScreens` | `[]` | Output names to never show the bar on. |
+| `screens` | `[]` | Outputs to show the bar on, by connector or niri name (see below). Empty = all. |
+| `excludeScreens` | `[]` | Outputs to never show the bar on, same forms as `screens`. |
 | `side` | `"left"` | `"left"` or `"right"`. |
 | `width` | `170` | Bar width in logical pixels. |
 | `interval` | `1000` | ms between live samples (CPU, GPU, RAM, net, disk IO). |
@@ -96,12 +96,31 @@ Example:
 | `filesystems.dedupeBySource` | `true` | One row per device; for btrfs subvolumes the shortest mountpoint wins. |
 | `colors.*` | see `Config.qml` | Section colors and the four load-band colors. |
 
+### Selecting screens
+
+Entries in `screens` and `excludeScreens` can be either form `niri msg outputs`
+prints:
+
+```
+Output "Dell Inc. DELL U4025QW 72RVC34" (DP-6)
+```
+
+- The niri name, `"Dell Inc. DELL U4025QW 72RVC34"` (make, model, serial).
+  This follows the monitor, so prefer it: connector names like `DP-6` can
+  change between reboots and dock/undock cycles. It is the same string niri's
+  own `output "..."` blocks match.
+- The connector, `"DP-6"`.
+
+The niri names come from `niri msg --json outputs`, re-queried whenever a
+screen is added or removed. Without niri, only connector names match.
+
 ## Layout
 
 | File | Purpose |
 |---|---|
 | `shell.qml` | Entry point; creates one bar per selected screen. |
 | `Config.qml` | Defaults, loads and watches `config.json`. |
+| `Outputs.qml` | Maps connectors to niri output names for screen selection. |
 | `Stats.qml` | All sampling and history. |
 | `Bar.qml` | The panel window and its rows. |
 | `Metric.qml`, `Graph.qml`, `Section.qml`, `Label.qml` | Display pieces. |

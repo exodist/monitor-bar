@@ -5,11 +5,11 @@ ShellRoot {
     Variants {
         model: Quickshell.screens.filter(s => {
             const cfg = Config.cfg;
-            if (!Config.loaded)
+            if (!Config.loaded || !Outputs.loaded)
                 return false;
-            if (cfg.excludeScreens.indexOf(s.name) >= 0)
+            if (Outputs.matchesAny(s, cfg.excludeScreens))
                 return false;
-            return cfg.screens.length === 0 || cfg.screens.indexOf(s.name) >= 0;
+            return cfg.screens.length === 0 || Outputs.matchesAny(s, cfg.screens);
         })
 
         Bar {

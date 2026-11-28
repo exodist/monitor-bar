@@ -10,7 +10,8 @@ Singleton {
     id: root
 
     readonly property var defaults: ({
-        // Output names (see `niri msg outputs`). Empty list = all screens.
+        // Outputs by connector ("DP-1") or niri name ("Make Model Serial"),
+        // as `niri msg outputs` prints them. Empty list = all screens.
         screens: [],
         excludeScreens: [],
         side: "left",            // "left" or "right"

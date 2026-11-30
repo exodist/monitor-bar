@@ -3,7 +3,7 @@
     "excludeScreens": [],
     "side": "left",
     "width": 170,
-    "filesystems": {
-        "show": ["/home"]
+    "perScreen": {
+        "eDP-1": { "side": "bottom", "tileWidth": 150 }
     }
 }

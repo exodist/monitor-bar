@@ -14,8 +14,17 @@ Singleton {
         // as `niri msg outputs` prints them. Empty list = all screens.
         screens: [],
         excludeScreens: [],
-        side: "left",            // "left" or "right"
-        width: 170,
+        side: "left",            // "left", "right", "top", or "bottom"
+        width: 170,              // bar width when on the left or right
+        height: 0,               // minimum bar height when on the top or bottom; grows to fit the tallest tile
+        tileWidth: 170,          // width of each tile when on the top or bottom
+        // Tiles in display order. Consecutive tiles of the same group share a heading.
+        tiles: ["cpu", "cores", "gpu", "vram", "mem.used", "mem.avail", "mem.cached", "mem.free",
+                "net.down", "net.up", "disk.read", "disk.write", "fs"],
+        // Overrides for specific outputs, keyed like `screens`, e.g.
+        // { "eDP-1": { "side": "bottom" } }. Layout keys only: side, width,
+        // height, tileWidth, tiles, radius.
+        perScreen: {},
         interval: 1000,          // ms between live samples (CPU, GPU, RAM, net, disk IO)
         diskInterval: 10000,     // ms between filesystem usage samples (df)
         history: 60,             // samples kept per graph
@@ -66,7 +75,17 @@ Singleton {
         return out;
     }
 
+    // Config for one screen: the top level with any matching perScreen entry merged over it.
+    function forScreen(screen) {
+        const per = cfg.perScreen;
+        for (const k in per)
+            if (Outputs.matches(screen, k))
+                return merge(cfg, per[k]);
+        return cfg;
+    }
+
     FileView {
+        id: file
         path: Quickshell.shellPath("config.json")
         watchChanges: true
         printErrors: false
@@ -75,13 +94,30 @@ Singleton {
             try {
                 root.cfg = root.merge(root.defaults, JSON.parse(text()));
             } catch (e) {
+                // Editors that truncate then write can be caught mid-save; look again shortly.
+                if (!retry.tried) {
+                    retry.tried = true;
+                    retry.start();
+                    return;
+                }
+                retry.tried = false;
                 console.warn("monitor-bar: bad config.json:", e);
+                root.loaded = true;
+                return;
             }
+            retry.tried = false;
             root.loaded = true;
         }
         onLoadFailed: {
             root.cfg = root.defaults;
             root.loaded = true;
         }
+    }
+
+    Timer {
+        id: retry
+        property bool tried: false
+        interval: 200
+        onTriggered: file.reload()
     }
 }

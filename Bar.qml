@@ -6,18 +6,21 @@ import Quickshell.Wayland
 PanelWindow {
     id: root
 
+    readonly property var cfg: Config.forScreen(screen)
     readonly property var c: Config.cfg.colors
-    readonly property bool onRight: Config.cfg.side === "right"
+    readonly property string side: ["left", "right", "top", "bottom"].includes(cfg.side) ? cfg.side : "left"
+    readonly property bool vertical: side === "left" || side === "right"
 
     anchors {
-        top: true
-        bottom: true
-        left: !onRight
-        right: onRight
+        top: side !== "bottom"
+        bottom: side !== "top"
+        left: side !== "right"
+        right: side !== "left"
     }
 
-    implicitWidth: Config.cfg.width
-    exclusiveZone: implicitWidth
+    implicitWidth: vertical ? cfg.width : 0
+    implicitHeight: vertical ? 0 : Math.max(cfg.height, main.implicitHeight + 16)
+    exclusiveZone: vertical ? implicitWidth : implicitHeight
     color: "transparent"
 
     WlrLayershell.namespace: "monitor-bar"
@@ -61,29 +64,133 @@ PanelWindow {
         return v.toFixed(0) + "%";
     }
 
+    // Tile id -> heading group and component. "multi" tiles lay out several
+    // tile-sized pieces themselves (one per filesystem).
+    readonly property var catalog: ({
+        "cpu": { group: "CPU / GPU", comp: cpuTile },
+        "cores": { group: "CPU / GPU", comp: coresTile },
+        "gpu": { group: "CPU / GPU", comp: gpuTile },
+        "vram": { group: "CPU / GPU", comp: vramTile },
+        "mem.used": { group: "Memory", comp: memUsedTile },
+        "mem.avail": { group: "Memory", comp: memAvailTile },
+        "mem.cached": { group: "Memory", comp: memCachedTile },
+        "mem.free": { group: "Memory", comp: memFreeTile },
+        "net.down": { group: "Network", comp: netDownTile },
+        "net.up": { group: "Network", comp: netUpTile },
+        "disk.read": { group: "Disk IO", comp: diskReadTile },
+        "disk.write": { group: "Disk IO", comp: diskWriteTile },
+        "fs": { group: "Filesystems", comp: fsTile, multi: true }
+    })
+
+    // cfg.tiles split into runs of consecutive tiles in the same group.
+    readonly property var groups: {
+        const out = [];
+        for (const id of cfg.tiles) {
+            const t = catalog[id];
+            if (!t) {
+                console.warn("monitor-bar: unknown tile:", id);
+                continue;
+            }
+            const last = out[out.length - 1];
+            if (last && last.title === t.group)
+                last.tiles.push(id);
+            else
+                out.push({ title: t.group, tiles: [id] });
+        }
+        return out;
+    }
+
+    // Space between tiles in a group, and between groups.
+    readonly property int tileSpacing: vertical ? 6 : 10
+    readonly property int groupSpacing: vertical ? 4 : 18
+
     Rectangle {
         anchors.fill: parent
         color: root.c.background
-        topLeftRadius: root.onRight ? Config.cfg.radius : 0
-        bottomLeftRadius: root.onRight ? Config.cfg.radius : 0
-        topRightRadius: root.onRight ? 0 : Config.cfg.radius
-        bottomRightRadius: root.onRight ? 0 : Config.cfg.radius
+        readonly property int r: root.cfg.radius
+        topLeftRadius: root.side === "right" || root.side === "bottom" ? r : 0
+        topRightRadius: root.side === "left" || root.side === "bottom" ? r : 0
+        bottomLeftRadius: root.side === "right" || root.side === "top" ? r : 0
+        bottomRightRadius: root.side === "left" || root.side === "top" ? r : 0
     }
 
     Flickable {
+        id: flick
         anchors.fill: parent
         anchors.margins: 8
-        contentHeight: col.implicitHeight
+        contentWidth: main.implicitWidth
+        contentHeight: main.implicitHeight
+        flickableDirection: root.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
+        // A horizontal bar scrolls sideways with a plain mouse wheel.
+        WheelHandler {
+            enabled: !root.vertical
+            acceptedDevices: PointerDevice.Mouse
+            target: null
+            onWheel: ev => {
+                const d = ev.angleDelta.y !== 0 ? ev.angleDelta.y : ev.angleDelta.x;
+                flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, flick.contentX - d));
+            }
+        }
+
+        GridLayout {
+            id: main
+            width: root.vertical ? flick.width : implicitWidth
+            flow: root.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+            rows: root.vertical ? -1 : 1
+            columns: root.vertical ? 1 : -1
+            rowSpacing: root.groupSpacing
+            columnSpacing: root.groupSpacing
+
+            Repeater {
+                model: root.groups
+
+                // Heading over a run of tiles laid out along the bar.
+                ColumnLayout {
+                    id: group
+                    required property var modelData
+                    Layout.fillWidth: root.vertical
+                    Layout.alignment: Qt.AlignTop | Qt.AlignLeft
+                    spacing: 4
+
+                    Section {
+                        title: group.modelData.title
+                        value: group.modelData.title === "Memory" ? root.fmtSize(Stats.memTotal) : ""
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: root.vertical
+                        flow: root.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+                        rows: root.vertical ? -1 : 1
+                        columns: root.vertical ? 1 : -1
+                        rowSpacing: root.tileSpacing
+                        columnSpacing: root.tileSpacing
+
+                        Repeater {
+                            model: group.modelData.tiles
+
+                            Loader {
+                                required property var modelData
+                                readonly property var tile: root.catalog[modelData]
+                                sourceComponent: tile.comp
+                                visible: item !== null && item.shown !== false
+                                Layout.fillWidth: root.vertical
+                                Layout.preferredWidth: root.vertical || tile.multi ? -1 : root.cfg.tileWidth
+                                Layout.alignment: Qt.AlignTop | Qt.AlignLeft
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: cpuTile
         ColumnLayout {
-            id: col
-            width: parent.width
             spacing: 4
-
-            Section { title: "CPU / GPU" }
-
             Metric {
                 label: "CPU" + root.fmtTemp(Stats.cpuTemp)
                 value: root.fmtPct(Stats.cpu)
@@ -91,7 +198,17 @@ PanelWindow {
                 colorFor: root.loadColor
                 values: Stats.cpuHist
             }
+            Metric {
+                label: "Load"
+                value: Stats.loadAvg.map(root.fmtLoad).join(" ")
+            }
+        }
+    }
 
+    Component {
+        id: coresTile
+        ColumnLayout {
+            spacing: 4
             Repeater {
                 model: [
                     { label: "Cores ≤25%", color: root.c.green },
@@ -110,6 +227,7 @@ PanelWindow {
 
             // Proportional strip of the four buckets.
             Row {
+                id: strip
                 Layout.fillWidth: true
                 Layout.preferredHeight: 4
                 Repeater {
@@ -118,28 +236,31 @@ PanelWindow {
                         required property var modelData
                         required property int index
                         height: 4
-                        width: Stats.coreCount > 0 ? col.width * Stats.coreBuckets[index] / Stats.coreCount : 0
+                        width: Stats.coreCount > 0 ? strip.width * Stats.coreBuckets[index] / Stats.coreCount : 0
                         color: modelData
                     }
                 }
             }
+        }
+    }
 
-            Metric {
-                Layout.topMargin: 2
-                label: "Load"
-                value: Stats.loadAvg.map(root.fmtLoad).join(" ")
-            }
+    Component {
+        id: gpuTile
+        Metric {
+            readonly property bool shown: Stats.gpu >= 0
+            label: "GPU" + root.fmtTemp(Stats.gpuTemp) + (Stats.gpuPower >= 0 ? " " + Stats.gpuPower.toFixed(1) + "W" : "")
+            value: root.fmtPct(Stats.gpu)
+            color: root.loadColor(Stats.gpu)
+            colorFor: root.loadColor
+            values: Stats.gpuHist
+        }
+    }
 
-            Metric {
-                Layout.topMargin: 6
-                label: "GPU" + root.fmtTemp(Stats.gpuTemp) + (Stats.gpuPower >= 0 ? " " + Stats.gpuPower.toFixed(1) + "W" : "")
-                visible: Stats.gpu >= 0
-                value: root.fmtPct(Stats.gpu)
-                color: root.loadColor(Stats.gpu)
-                colorFor: root.loadColor
-                values: Stats.gpuHist
-            }
-
+    Component {
+        id: vramTile
+        ColumnLayout {
+            readonly property bool shown: Stats.vramTotal > 0 || Stats.gttTotal > 0
+            spacing: 4
             Metric {
                 label: "VRAM " + root.fmtSize(Stats.vramUsed) + "/" + root.fmtSize(Stats.vramTotal)
                 visible: Stats.vramTotal > 0
@@ -147,90 +268,120 @@ PanelWindow {
                 color: root.c.gpu
                 values: Stats.vramHist
             }
-
             Metric {
                 label: "GTT " + root.fmtSize(Stats.gttUsed) + "/" + root.fmtSize(Stats.gttTotal)
                 visible: Stats.gttTotal > 0
                 value: root.fmtPct(Stats.pct(Stats.gttUsed, Stats.gttTotal))
                 color: root.c.gpu
             }
+        }
+    }
 
-            Section { title: "Memory" }
+    Component {
+        id: memUsedTile
+        Metric {
+            label: "Used " + root.fmtSize(Stats.memUsed)
+            value: root.fmtPct(Stats.pct(Stats.memUsed, Stats.memTotal))
+            color: root.c.ram
+            values: Stats.memUsedHist
+        }
+    }
 
-            Metric {
-                label: "Total"
-                value: root.fmtSize(Stats.memTotal)
-            }
-            Metric {
-                label: "Used " + root.fmtSize(Stats.memUsed)
-                value: root.fmtPct(Stats.pct(Stats.memUsed, Stats.memTotal))
-                color: root.c.ram
-                values: Stats.memUsedHist
-            }
-            Metric {
-                label: "Avail " + root.fmtSize(Stats.memAvail)
-                value: root.fmtPct(Stats.pct(Stats.memAvail, Stats.memTotal))
-                color: root.c.ram
-                values: Stats.memAvailHist
-            }
-            Metric {
-                label: "Cached " + root.fmtSize(Stats.memCached)
-                value: root.fmtPct(Stats.pct(Stats.memCached, Stats.memTotal))
-                color: root.c.ram
-                values: Stats.memCachedHist
-            }
-            Metric {
-                label: "Free " + root.fmtSize(Stats.memFree)
-                value: root.fmtPct(Stats.pct(Stats.memFree, Stats.memTotal))
-                color: root.c.ram
-                values: Stats.memFreeHist
-            }
+    Component {
+        id: memAvailTile
+        Metric {
+            label: "Avail " + root.fmtSize(Stats.memAvail)
+            value: root.fmtPct(Stats.pct(Stats.memAvail, Stats.memTotal))
+            color: root.c.ram
+            values: Stats.memAvailHist
+        }
+    }
 
-            Section { title: "Network" }
+    Component {
+        id: memCachedTile
+        Metric {
+            label: "Cached " + root.fmtSize(Stats.memCached)
+            value: root.fmtPct(Stats.pct(Stats.memCached, Stats.memTotal))
+            color: root.c.ram
+            values: Stats.memCachedHist
+        }
+    }
 
-            Metric {
-                label: "Down"
-                value: root.fmtRate(Stats.netDown)
-                color: root.c.net
-                values: Stats.netDownHist
-                max: 0
-                minScale: 10240
-            }
-            Metric {
-                label: "Up"
-                value: root.fmtRate(Stats.netUp)
-                color: root.c.net
-                values: Stats.netUpHist
-                max: 0
-                minScale: 10240
-            }
+    Component {
+        id: memFreeTile
+        Metric {
+            label: "Free " + root.fmtSize(Stats.memFree)
+            value: root.fmtPct(Stats.pct(Stats.memFree, Stats.memTotal))
+            color: root.c.ram
+            values: Stats.memFreeHist
+        }
+    }
 
-            Section { title: "Disk IO" }
+    Component {
+        id: netDownTile
+        Metric {
+            label: "Down"
+            value: root.fmtRate(Stats.netDown)
+            color: root.c.net
+            values: Stats.netDownHist
+            max: 0
+            minScale: 10240
+        }
+    }
 
-            Metric {
-                label: "Read"
-                value: root.fmtRate(Stats.diskRead)
-                color: root.c.disk
-                values: Stats.diskReadHist
-                max: 0
-                minScale: 102400
-            }
-            Metric {
-                label: "Write"
-                value: root.fmtRate(Stats.diskWrite)
-                color: root.c.disk
-                values: Stats.diskWriteHist
-                max: 0
-                minScale: 102400
-            }
+    Component {
+        id: netUpTile
+        Metric {
+            label: "Up"
+            value: root.fmtRate(Stats.netUp)
+            color: root.c.net
+            values: Stats.netUpHist
+            max: 0
+            minScale: 10240
+        }
+    }
 
-            Section { title: "Filesystems" }
+    Component {
+        id: diskReadTile
+        Metric {
+            label: "Read"
+            value: root.fmtRate(Stats.diskRead)
+            color: root.c.disk
+            values: Stats.diskReadHist
+            max: 0
+            minScale: 102400
+        }
+    }
+
+    Component {
+        id: diskWriteTile
+        Metric {
+            label: "Write"
+            value: root.fmtRate(Stats.diskWrite)
+            color: root.c.disk
+            values: Stats.diskWriteHist
+            max: 0
+            minScale: 102400
+        }
+    }
+
+    // One tile per filesystem.
+    Component {
+        id: fsTile
+        GridLayout {
+            flow: root.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+            rows: root.vertical ? -1 : 1
+            columns: root.vertical ? 1 : -1
+            rowSpacing: root.tileSpacing
+            columnSpacing: root.tileSpacing
 
             Repeater {
                 model: Stats.filesystems
                 ColumnLayout {
                     required property var modelData
-                    Layout.fillWidth: true
+                    Layout.fillWidth: root.vertical
+                    Layout.preferredWidth: root.vertical ? -1 : root.cfg.tileWidth
+                    Layout.alignment: Qt.AlignTop
                     spacing: 1
 
                     Label {

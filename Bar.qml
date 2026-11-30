@@ -70,7 +70,7 @@ PanelWindow {
         "cpu": { group: "CPU / GPU", comp: cpuTile },
         "cores": { group: "CPU / GPU", comp: coresTile },
         "gpu": { group: "CPU / GPU", comp: gpuTile },
-        "vram": { group: "CPU / GPU", comp: vramTile },
+        "vram": { group: "Memory", comp: vramTile },
         "mem.used": { group: "Memory", comp: memUsedTile },
         "mem.avail": { group: "Memory", comp: memAvailTile },
         "mem.cached": { group: "Memory", comp: memCachedTile },
@@ -222,23 +222,6 @@ PanelWindow {
                     label: modelData.label
                     value: Stats.coreBuckets[index]
                     color: modelData.color
-                }
-            }
-
-            // Proportional strip of the four buckets.
-            Row {
-                id: strip
-                Layout.fillWidth: true
-                Layout.preferredHeight: 4
-                Repeater {
-                    model: [root.c.green, root.c.blue, root.c.yellow, root.c.red]
-                    Rectangle {
-                        required property var modelData
-                        required property int index
-                        height: 4
-                        width: Stats.coreCount > 0 ? strip.width * Stats.coreBuckets[index] / Stats.coreCount : 0
-                        color: modelData
-                    }
                 }
             }
         }

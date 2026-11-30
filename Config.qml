@@ -19,7 +19,7 @@ Singleton {
         height: 0,               // minimum bar height when on the top or bottom; grows to fit the tallest tile
         tileWidth: 170,          // width of each tile when on the top or bottom
         // Tiles in display order. Consecutive tiles of the same group share a heading.
-        tiles: ["cpu", "cores", "gpu", "vram", "mem.used", "mem.avail", "mem.cached", "mem.free",
+        tiles: ["cores", "cpu", "gpu", "mem.used", "mem.avail", "mem.cached", "mem.free", "vram",
                 "net.down", "net.up", "disk.read", "disk.write", "fs"],
         // Overrides for specific outputs, keyed like `screens`, e.g.
         // { "eDP-1": { "side": "bottom" } }. Layout keys only: side, width,

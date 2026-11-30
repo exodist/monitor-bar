@@ -141,7 +141,7 @@ bottom with fewer tiles:
         "eDP-1": {
             "side": "bottom",
             "tileWidth": 150,
-            "tiles": ["cpu", "cores", "gpu", "mem.used", "net.down", "net.up", "fs"]
+            "tiles": ["cores", "cpu", "gpu", "mem.used", "net.down", "net.up", "fs"]
         }
     }
 }
@@ -151,14 +151,14 @@ bottom with fewer tiles:
 
 | Id | Group | Shows |
 |---|---|---|
+| `cores` | CPU / GPU | Core counts per load band |
 | `cpu` | CPU / GPU | CPU load + temperature, graph, load average |
-| `cores` | CPU / GPU | Core counts per load band, proportional strip |
 | `gpu` | CPU / GPU | GPU load, temperature, power, graph |
-| `vram` | CPU / GPU | VRAM usage + graph, GTT usage |
 | `mem.used` | Memory | Used + graph |
 | `mem.avail` | Memory | Available + graph |
 | `mem.cached` | Memory | Cached + graph |
 | `mem.free` | Memory | Free + graph |
+| `vram` | Memory | VRAM usage + graph, GTT usage |
 | `net.down` | Network | Download rate + graph |
 | `net.up` | Network | Upload rate + graph |
 | `disk.read` | Disk IO | Read rate + graph |

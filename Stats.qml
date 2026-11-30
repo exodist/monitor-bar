@@ -14,7 +14,6 @@ Singleton {
     property real cpu: 0
     property var cpuHist: []
     property var coreBuckets: [0, 0, 0, 0] // <=25, <=50, <=75, >75
-    property int coreCount: 0
     property var loadAvg: [0, 0, 0]
     property real cpuTemp: -1 // °C, -1 = unavailable
     property string cpuTempPath: ""
@@ -99,16 +98,13 @@ Singleton {
             root.cpuHist = push(root.cpuHist, root.cpu);
 
             const b = [0, 0, 0, 0];
-            let count = 0;
             for (const k in cur) {
                 if (k === "cpu" || !prev[k])
                     continue;
                 const u = usage(k);
                 b[u <= 25 ? 0 : u <= 50 ? 1 : u <= 75 ? 2 : 3]++;
-                count++;
             }
             root.coreBuckets = b;
-            root.coreCount = count;
         }
         root._prevCpu = cur;
     }

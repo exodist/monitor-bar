@@ -10,16 +10,20 @@ PanelWindow {
     readonly property var c: Config.cfg.colors
     readonly property string side: ["left", "right", "top", "bottom"].includes(cfg.side) ? cfg.side : "left"
     readonly property bool vertical: side === "left" || side === "right"
+    // A bar whose tiles fit in less than the screen's length shrinks to fit
+    // them and sits centered along its edge.
+    readonly property int contentLength: (vertical ? main.implicitHeight : main.implicitWidth) + 2 * flick.anchors.margins
+    readonly property bool centered: screen && contentLength < (vertical ? screen.height : screen.width)
 
     anchors {
-        top: side !== "bottom"
-        bottom: side !== "top"
-        left: side !== "right"
-        right: side !== "left"
+        top: side === "top" || (side !== "bottom" && !centered)
+        bottom: side === "bottom" || (side !== "top" && !centered)
+        left: side === "left" || (side !== "right" && !centered)
+        right: side === "right" || (side !== "left" && !centered)
     }
 
-    implicitWidth: vertical ? cfg.width : 0
-    implicitHeight: vertical ? 0 : Math.max(cfg.height, main.implicitHeight + 16)
+    implicitWidth: vertical ? cfg.width : centered ? contentLength : 0
+    implicitHeight: vertical ? (centered ? contentLength : 0) : Math.max(cfg.height, main.implicitHeight + 16)
     exclusiveZone: vertical ? implicitWidth : implicitHeight
     color: "transparent"
 

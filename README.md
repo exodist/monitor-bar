@@ -22,7 +22,8 @@ strip of the screen the same way it does for a top bar.
 The display is made of tiles (see [Tiles](#tiles)). On the left or right
 they stack down the bar; on the top or bottom they sit side by side, the bar
 is as tall as the tallest tile, and it scrolls sideways (mouse wheel) when
-the tiles do not fit.
+the tiles do not fit. On any side, a bar whose tiles fit in less than the
+screen's length is only as long as they need and sits centered.
 
 ## Requirements
 

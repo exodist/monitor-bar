@@ -18,12 +18,13 @@ Singleton {
         width: 170,              // bar width when on the left or right
         height: 0,               // minimum bar height when on the top or bottom; grows to fit the tallest tile
         tileWidth: 170,          // width of each tile when on the top or bottom
+        fill: false,             // true = the whole length of its edge even when the tiles need less (else centered)
         // Tiles in display order. Consecutive tiles of the same group share a heading.
         tiles: ["cores", "cpu", "gpu", "mem.used", "mem.avail", "mem.cached", "mem.free", "vram",
                 "net.down", "net.up", "disk.read", "disk.write", "fs"],
         // Overrides for specific outputs, keyed like `screens`, e.g.
         // { "eDP-1": { "side": "bottom" } }. Layout keys only: side, width,
-        // height, tileWidth, tiles, radius.
+        // height, tileWidth, fill, tiles, radius.
         perScreen: {},
         interval: 1000,          // ms between live samples (CPU, GPU, RAM, net, disk IO)
         diskInterval: 10000,     // ms between filesystem usage samples (df)
@@ -34,6 +35,10 @@ Singleton {
         radius: 12,              // corner radius on the edge facing away from the screen edge
         gpu: "auto",             // "auto", "none", or a DRM device dir, e.g. "/sys/class/drm/card1/device"
         cpuTemp: "auto",         // "auto", "none", or a hwmon temp*_input path
+        // Command prefix that runs a shell command on another machine, e.g. ["ssh", "host"]; non-empty = show that
+        // machine's stats instead of this one's (gpu and cpuTemp paths are then the remote machine's).
+        remote: [],
+        title: "",               // heading at the top of the bar, e.g. the remote machine's name; empty = none
         filesystems: {
             include: [],         // mountpoints; non-empty = show only these, in this order
             exclude: [],         // mountpoint globs, e.g. "/var/*"

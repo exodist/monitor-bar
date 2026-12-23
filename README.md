@@ -89,6 +89,7 @@ Example:
 | `width` | `170` | Bar width in logical pixels, on the left or right. |
 | `height` | `0` | Minimum bar height on the top or bottom. The bar grows to fit the tallest tile. |
 | `tileWidth` | `170` | Width of each tile on the top or bottom. |
+| `fill` | `false` | Keep the bar the whole length of its edge even when the tiles need less (otherwise it shrinks and centers). |
 | `tiles` | all | Tile ids to show, in order. See [Tiles](#tiles). |
 | `perScreen` | `{}` | Layout overrides per output. See [Per-screen layout](#per-screen-layout). |
 | `interval` | `1000` | ms between live samples (CPU, GPU, RAM, net, disk IO). |
@@ -100,6 +101,8 @@ Example:
 | `radius` | `12` | Corner radius on the corners away from the screen edge. |
 | `gpu` | `"auto"` | `"auto"`, `"none"`, or a DRM device dir such as `/sys/class/drm/card1/device`. |
 | `cpuTemp` | `"auto"` | `"auto"`, `"none"`, or a hwmon `temp*_input` path. Auto picks k10temp, coretemp, or zenpower. |
+| `remote` | `[]` | Command prefix that runs a shell command on another machine, e.g. `["ssh", "host"]`. Non-empty = show that machine's stats. See [Remote machine](#remote-machine). |
+| `title` | `""` | Heading at the top of the bar, e.g. the remote machine's name. Empty = none. |
 | `filesystems.include` | `[]` | If non-empty, show only these mountpoints, in this order. |
 | `filesystems.exclude` | `[]` | Mountpoint globs to hide, e.g. `"/var/*"`. |
 | `filesystems.show` | `[]` | Mountpoints always shown, even when dedupe would hide them. |
@@ -131,7 +134,7 @@ screen is added or removed. Without niri, only connector names match.
 
 `perScreen` maps an output (connector or niri name) to keys merged over the
 top level for that screen. Only layout keys apply per screen: `side`,
-`width`, `height`, `tileWidth`, `tiles`, and `radius`. For example, a bar on
+`width`, `height`, `tileWidth`, `fill`, `tiles`, and `radius`. For example, a bar on
 the left of every screen except the laptop panel, which gets it along the
 bottom with fewer tiles:
 
@@ -147,6 +150,29 @@ bottom with fewer tiles:
     }
 }
 ```
+
+### Remote machine
+
+With `remote` set, the bar shows another machine's stats instead of this
+one's. It runs the `remote` command once with a shell command appended (as a
+single argument, the way `ssh` takes one) and keeps it running: a small `sh`
+loop on the other machine prints its `/proc` and sysfs readings every
+`interval`, and `df` every `diskInterval`. Nothing needs installing there
+beyond `sh`, `cat`, and coreutils `df`; `gpu` and `cpuTemp` paths are the
+remote machine's.
+
+```json
+{
+    "remote": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "bigbox"],
+    "title": "bigbox"
+}
+```
+
+Use a key that needs no passphrase or an agent, since nobody is there to type
+one. If the command ends (the machine sleeps, the network drops), the bar
+retries every 10 seconds; while no data arrives the title reads `offline`.
+Rates are computed from the remote machine's uptime, so network delays don't
+skew them.
 
 ### Tiles
 
@@ -176,6 +202,6 @@ themselves when there is no supported GPU.
 | `shell.qml` | Entry point; creates one bar per selected screen. |
 | `Config.qml` | Defaults, loads and watches `config.json`. |
 | `Outputs.qml` | Maps connectors to niri output names for screen selection. |
-| `Stats.qml` | All sampling and history. |
+| `Stats.qml` | All sampling and history, local or through `remote`. |
 | `Bar.qml` | The panel window, its tiles, and their layout. |
 | `Metric.qml`, `Graph.qml`, `Section.qml`, `Label.qml` | Display pieces. |

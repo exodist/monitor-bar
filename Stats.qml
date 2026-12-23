@@ -5,8 +5,18 @@ import Quickshell
 import Quickshell.Io
 
 // Samples /proc and sysfs on a timer and keeps history for the graphs.
+// With cfg.remote set, the same readings come from another machine instead: one long-running shell loop there
+// (started through the cfg.remote command, e.g. ssh) prints them every interval, and each complete snapshot is
+// sampled like the local files.
 Singleton {
     id: root
+
+    readonly property bool remote: Config.cfg.remote.length > 0
+    property bool remoteUp: false    // a snapshot arrived recently
+    property var snap: ({})          // the latest complete remote snapshot: section name -> text
+    property var _part: ({})         // the snapshot being read
+    property string _section: ""
+    property real _lastSnap: 0
 
     readonly property int historyLen: Config.cfg.history
 
@@ -75,10 +85,22 @@ Singleton {
         return total > 0 ? 100 * part / total : 0;
     }
 
+    // A /proc file's text: the local file, or its section of the remote snapshot.
+    function read(fv, name) {
+        if (root.remote)
+            return root.snap[name] || "";
+        fv.reload();
+        return fv.text();
+    }
+
+    // ms timestamp for rates; remote: the other machine's uptime, so ssh delays don't skew them
+    function now() {
+        return root.remote ? parseFloat(root.snap.uptime) * 1000 : Date.now();
+    }
+
     function sampleCpu() {
-        statFile.reload();
         const cur = {};
-        for (const line of statFile.text().split("\n")) {
+        for (const line of read(statFile, "stat").split("\n")) {
             if (!line.startsWith("cpu"))
                 continue;
             const f = line.trim().split(/\s+/);
@@ -110,9 +132,8 @@ Singleton {
     }
 
     function sampleMem() {
-        memFile.reload();
         const m = {};
-        for (const line of memFile.text().split("\n")) {
+        for (const line of read(memFile, "meminfo").split("\n")) {
             const match = line.match(/^(\w+):\s+(\d+)/);
             if (match)
                 m[match[1]] = Number(match[2]) * 1024;
@@ -130,10 +151,9 @@ Singleton {
     }
 
     function sampleNet() {
-        netFile.reload();
-        const now = Date.now();
+        const now = root.now();
         let rx = 0, tx = 0;
-        for (const line of netFile.text().split("\n")) {
+        for (const line of read(netFile, "netdev").split("\n")) {
             const idx = line.indexOf(":");
             if (idx < 0)
                 continue;
@@ -158,8 +178,10 @@ Singleton {
         root._prevNetTime = now;
     }
 
-    // Reads a number from a sysfs file; NaN if unreadable.
-    function readNum(fv) {
+    // Reads a number from a sysfs file (remote: its snapshot section); NaN if unreadable.
+    function readNum(fv, name) {
+        if (root.remote)
+            return name in root.snap ? parseFloat(root.snap[name]) : NaN;
         if (!fv.path)
             return NaN;
         fv.reload();
@@ -169,44 +191,42 @@ Singleton {
     function sampleGpu() {
         if (!root.gpuDev)
             return;
-        const v = readNum(gpuBusyFile);
+        const v = readNum(gpuBusyFile, "gpubusy");
         if (!isNaN(v)) {
             root.gpu = v;
             root.gpuHist = push(root.gpuHist, v);
         }
 
-        const vu = readNum(vramUsedFile), vt = readNum(vramTotalFile);
+        const vu = readNum(vramUsedFile, "vramused"), vt = readNum(vramTotalFile, "vramtotal");
         if (!isNaN(vu) && !isNaN(vt)) {
             root.vramUsed = vu;
             root.vramTotal = vt;
             root.vramHist = push(root.vramHist, pct(vu, vt));
         }
-        const gu = readNum(gttUsedFile), gt = readNum(gttTotalFile);
+        const gu = readNum(gttUsedFile, "gttused"), gt = readNum(gttTotalFile, "gtttotal");
         if (!isNaN(gu) && !isNaN(gt)) {
             root.gttUsed = gu;
             root.gttTotal = gt;
         }
 
-        const t = readNum(gpuTempFile);
+        const t = readNum(gpuTempFile, "gputemp");
         root.gpuTemp = isNaN(t) ? -1 : t / 1000;
-        let w = readNum(gpuPowerAvgFile);
+        let w = readNum(gpuPowerAvgFile, "gpupoweravg");
         if (isNaN(w))
-            w = readNum(gpuPowerInFile);
+            w = readNum(gpuPowerInFile, "gpupowerin");
         root.gpuPower = isNaN(w) ? -1 : w / 1e6;
     }
 
     function sampleMisc() {
-        loadFile.reload();
-        root.loadAvg = loadFile.text().trim().split(/\s+/).slice(0, 3).map(Number);
-        const t = readNum(cpuTempFile);
+        root.loadAvg = read(loadFile, "loadavg").trim().split(/\s+/).slice(0, 3).map(Number);
+        const t = readNum(cpuTempFile, "cputemp");
         root.cpuTemp = isNaN(t) ? -1 : t / 1000;
     }
 
     function sampleDisk() {
-        diskFile.reload();
-        const now = Date.now();
+        const now = root.now();
         let rd = 0, wr = 0;
-        for (const line of diskFile.text().split("\n")) {
+        for (const line of read(diskFile, "diskstats").split("\n")) {
             const f = line.trim().split(/\s+/);
             if (f.length < 10 || root.physDisks.indexOf(f[2]) < 0)
                 continue;
@@ -270,15 +290,15 @@ Singleton {
     FileView { id: netFile; path: "/proc/net/dev"; blockLoading: true }
     FileView { id: loadFile; path: "/proc/loadavg"; blockLoading: true }
     FileView { id: diskFile; path: "/proc/diskstats"; blockLoading: true }
-    FileView { id: cpuTempFile; path: root.cpuTempPath; blockLoading: true; printErrors: false }
-    FileView { id: gpuBusyFile; path: root.gpuDev ? root.gpuDev + "/gpu_busy_percent" : ""; blockLoading: true; printErrors: false }
-    FileView { id: vramUsedFile; path: root.gpuDev ? root.gpuDev + "/mem_info_vram_used" : ""; blockLoading: true; printErrors: false }
-    FileView { id: vramTotalFile; path: root.gpuDev ? root.gpuDev + "/mem_info_vram_total" : ""; blockLoading: true; printErrors: false }
-    FileView { id: gttUsedFile; path: root.gpuDev ? root.gpuDev + "/mem_info_gtt_used" : ""; blockLoading: true; printErrors: false }
-    FileView { id: gttTotalFile; path: root.gpuDev ? root.gpuDev + "/mem_info_gtt_total" : ""; blockLoading: true; printErrors: false }
-    FileView { id: gpuTempFile; path: root.gpuHwmon ? root.gpuHwmon + "/temp1_input" : ""; blockLoading: true; printErrors: false }
-    FileView { id: gpuPowerAvgFile; path: root.gpuHwmon ? root.gpuHwmon + "/power1_average" : ""; blockLoading: true; printErrors: false }
-    FileView { id: gpuPowerInFile; path: root.gpuHwmon ? root.gpuHwmon + "/power1_input" : ""; blockLoading: true; printErrors: false }
+    FileView { id: cpuTempFile; path: root.remote ? "" : root.cpuTempPath; blockLoading: true; printErrors: false }
+    FileView { id: gpuBusyFile; path: !root.remote && root.gpuDev ? root.gpuDev + "/gpu_busy_percent" : ""; blockLoading: true; printErrors: false }
+    FileView { id: vramUsedFile; path: !root.remote && root.gpuDev ? root.gpuDev + "/mem_info_vram_used" : ""; blockLoading: true; printErrors: false }
+    FileView { id: vramTotalFile; path: !root.remote && root.gpuDev ? root.gpuDev + "/mem_info_vram_total" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gttUsedFile; path: !root.remote && root.gpuDev ? root.gpuDev + "/mem_info_gtt_used" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gttTotalFile; path: !root.remote && root.gpuDev ? root.gpuDev + "/mem_info_gtt_total" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuTempFile; path: !root.remote && root.gpuHwmon ? root.gpuHwmon + "/temp1_input" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuPowerAvgFile; path: !root.remote && root.gpuHwmon ? root.gpuHwmon + "/power1_average" : ""; blockLoading: true; printErrors: false }
+    FileView { id: gpuPowerInFile; path: !root.remote && root.gpuHwmon ? root.gpuHwmon + "/power1_input" : ""; blockLoading: true; printErrors: false }
 
     // Physical NICs are the ones backed by a device (excludes lo, veth, bridges, tun, wg, ...).
     Process {
@@ -328,7 +348,144 @@ Singleton {
         }
     }
 
+    function shq(v) {
+        return "'" + String(v).replace(/'/g, "'\\''") + "'";
+    }
+
+    // Runs on the remote machine under sh: discovery (NICs, disks, GPU, CPU sensor) every 30 rounds, /proc and
+    // sysfs readings every round, df every $4 rounds; each section starts with an "@@name" line, "@@end" closes
+    // a snapshot.
+    readonly property string remoteScript: `
+iv=$1 gpu=$2 ct=$3 dfe=$4 n=0
+s() { echo "@@$1"; }
+disc() {
+    ifaces=$(for i in /sys/class/net/*; do [ -e "$i/device" ] && echo "\${i##*/}"; done)
+    disks=$(for b in /sys/block/*; do [ -e "$b/device" ] && echo "\${b##*/}"; done)
+    gd= gh=
+    if [ "$gpu" != none ]; then
+        if [ "$gpu" = auto ]; then set -- /sys/class/drm/card*/device; else set -- "$gpu"; fi
+        for d; do
+            [ -r "$d/gpu_busy_percent" ] || continue
+            gd=$d
+            for h in "$d"/hwmon/hwmon*; do [ -d "$h" ] && gh=$h && break; done
+            break
+        done
+    fi
+    ctp=
+    case $ct in
+        none) ;;
+        auto) for h in /sys/class/hwmon/hwmon*; do
+                  case "$(cat "$h/name")" in k10temp|coretemp|zenpower) ctp=$h/temp1_input; break;; esac
+              done;;
+        *) ctp=$ct;;
+    esac
+}
+f() { [ -r "$2" ] && { s "$1"; cat "$2"; }; }
+while :; do
+    [ $((n % 30)) -eq 0 ] && disc
+    s ifaces; echo "$ifaces"
+    s disks; echo "$disks"
+    s gpudev; echo "$gd"
+    f uptime /proc/uptime; f stat /proc/stat; f meminfo /proc/meminfo
+    f netdev /proc/net/dev; f loadavg /proc/loadavg; f diskstats /proc/diskstats
+    [ -n "$ctp" ] && f cputemp "$ctp"
+    if [ -n "$gd" ]; then
+        f gpubusy "$gd/gpu_busy_percent"
+        f vramused "$gd/mem_info_vram_used"; f vramtotal "$gd/mem_info_vram_total"
+        f gttused "$gd/mem_info_gtt_used"; f gtttotal "$gd/mem_info_gtt_total"
+        if [ -n "$gh" ]; then
+            f gputemp "$gh/temp1_input"; f gpupoweravg "$gh/power1_average"; f gpupowerin "$gh/power1_input"
+        fi
+    fi
+    [ $((n % dfe)) -eq 0 ] && { s df; df -B1 --output=source,fstype,target,used,size 2>/dev/null; }
+    s end
+    n=$((n + 1))
+    sleep "$iv"
+done`
+
+    function lines(t) {
+        return (t || "").trim().split("\n").filter(x => x);
+    }
+
+    // A complete snapshot from the remote machine: take its discovery results, then sample it.
+    function applySnap(part) {
+        // df comes every few rounds; keep the last one between them
+        if (!("df" in part) && "df" in root.snap)
+            part.df = root.snap.df;
+        const hadDf = "df" in part && part.df !== root.snap.df;
+        root.snap = part;
+        root._lastSnap = Date.now();
+        root.remoteUp = true;
+
+        const ifaces = lines(part.ifaces), disks = lines(part.disks);
+        if (ifaces.join(",") !== root.physIfaces.join(","))
+            root.physIfaces = ifaces;
+        if (disks.join(",") !== root.physDisks.join(","))
+            root.physDisks = disks;
+        root.gpuDev = (part.gpudev || "").trim();
+        if (!root.gpuDev)
+            root.gpu = -1;
+
+        root.sampleCpu();
+        root.sampleMem();
+        root.sampleNet();
+        root.sampleGpu();
+        root.sampleDisk();
+        root.sampleMisc();
+        if (hadDf)
+            root.parseDf(part.df);
+    }
+
+    Process {
+        id: remoteProc
+        command: root.remote ? Config.cfg.remote.concat(["sh -c " + root.shq(root.remoteScript) + " sh "
+            + [Config.cfg.interval / 1000, Config.cfg.gpu, Config.cfg.cpuTemp,
+               Math.max(1, Math.round(Config.cfg.diskInterval / Config.cfg.interval))].map(root.shq).join(" ")]) : []
+        running: root.remote
+        stdout: SplitParser {
+            onRead: line => {
+                if (line.startsWith("@@")) {
+                    const name = line.slice(2);
+                    if (name === "end") {
+                        root.applySnap(root._part);
+                        root._part = {};
+                        root._section = "";
+                    } else {
+                        root._section = name;
+                        root._part[name] = "";
+                    }
+                } else if (root._section !== "") {
+                    root._part[root._section] += line + "\n";
+                }
+            }
+        }
+        onExited: {
+            root.remoteUp = false;
+            root._part = {};
+            root._section = "";
+            if (root.remote)
+                remoteRetry.start();
+        }
+    }
+
+    // reconnect after the remote command ends (machine asleep, network gone, ...)
+    Timer {
+        id: remoteRetry
+        interval: 10000
+        onTriggered: if (root.remote) remoteProc.running = true
+    }
+
+    // a stream that stalls without ending counts as down too
+    Timer {
+        interval: Config.cfg.interval
+        running: root.remote
+        repeat: true
+        onTriggered: if (root.remoteUp && Date.now() - root._lastSnap > 5 * Config.cfg.interval) root.remoteUp = false
+    }
+
     function setupSensors() {
+        if (root.remote)
+            return;
         const g = Config.cfg.gpu;
         if (g === "none") {
             root.gpuDev = "";
@@ -354,13 +511,14 @@ Singleton {
         target: Config
         function onCfgChanged() {
             root.setupSensors();
-            dfProc.running = true;
+            if (!root.remote)
+                dfProc.running = true;
         }
     }
 
     Timer {
         interval: Config.cfg.interval
-        running: true
+        running: !root.remote
         repeat: true
         triggeredOnStart: true
         onTriggered: {
@@ -375,7 +533,7 @@ Singleton {
 
     Timer {
         interval: Config.cfg.diskInterval
-        running: true
+        running: !root.remote
         repeat: true
         triggeredOnStart: true
         onTriggered: dfProc.running = true
@@ -384,7 +542,7 @@ Singleton {
     // NICs and disks come and go (USB, hotplug); recheck occasionally.
     Timer {
         interval: 30000
-        running: true
+        running: !root.remote
         repeat: true
         triggeredOnStart: true
         onTriggered: {

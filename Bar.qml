@@ -11,9 +11,9 @@ PanelWindow {
     readonly property string side: ["left", "right", "top", "bottom"].includes(cfg.side) ? cfg.side : "left"
     readonly property bool vertical: side === "left" || side === "right"
     // A bar whose tiles fit in less than the screen's length shrinks to fit
-    // them and sits centered along its edge.
+    // them and sits centered along its edge, unless cfg.fill keeps it edge to edge.
     readonly property int contentLength: (vertical ? main.implicitHeight : main.implicitWidth) + 2 * flick.anchors.margins
-    readonly property bool centered: screen && contentLength < (vertical ? screen.height : screen.width)
+    readonly property bool centered: !cfg.fill && screen && contentLength < (vertical ? screen.height : screen.width)
 
     anchors {
         top: side === "top" || (side !== "bottom" && !centered)
@@ -147,6 +147,15 @@ PanelWindow {
             columns: root.vertical ? 1 : -1
             rowSpacing: root.groupSpacing
             columnSpacing: root.groupSpacing
+
+            // Optional title (the machine shown, for a remote bar), "offline" while its stream is down
+            Section {
+                visible: root.cfg.title !== ""
+                Layout.fillWidth: root.vertical
+                Layout.alignment: Qt.AlignTop | Qt.AlignLeft
+                title: root.cfg.title
+                value: Stats.remote && !Stats.remoteUp ? "offline" : ""
+            }
 
             Repeater {
                 model: root.groups
